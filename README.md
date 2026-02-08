@@ -45,8 +45,8 @@ Ansible-basiertes Setup fuer eine Cloud-Entwicklungsumgebung mit mehreren parall
    # macOS
    brew install ansible
 
-   # Linux / WSL
-   pip install ansible
+   # Linux / WSL (Homebrew empfohlen — pip/pipx kann unter WSL in den Windows-Pfad installieren)
+   brew install ansible
    ```
 
 3. **Ansible Collection** installieren (wird fuer SSH-Key-Generierung gebraucht):
@@ -98,13 +98,14 @@ hcloud server create \
   --type ccx33 \
   --image ubuntu-24.04 \
   --ssh-key mein-key \
-  --location fsn1
+  --location nbg1
 
 # Server-IP notieren — brauchst du gleich
 hcloud server ip dev-cloud
 ```
 
 > **Tipp:** `ccx33` hat 8 vCPUs und 32GB RAM. Fuer kleinere Setups reicht `ccx23` (4 vCPU, 16GB).
+> **Location:** `nbg1` = Nuernberg. Andere Optionen: `fsn1` (Falkenstein), `hel1` (Helsinki). Alle Standorte: `hcloud location list`
 
 ### Schritt 3: Konfiguration anpassen
 
@@ -189,9 +190,18 @@ Bevor du das Playbook ausfuehrst — pruefe dass in `group_vars/all.yml`:
 
 ### Schritt 4: Playbook ausfuehren
 
+Beim ersten Mal: SSH Host-Key des neuen Servers akzeptieren, damit Ansible sich verbinden kann:
+
+```bash
+# Server-IP einsetzen (einmalig noetig)
+ssh-keyscan -H $(grep -oP '^\d+\.\d+\.\d+\.\d+' inventory.ini) >> ~/.ssh/known_hosts
+```
+
+Dann das Playbook starten:
+
 ```bash
 ansible-playbook -i inventory.ini setup.yml --ask-vault-pass
-# → Gibt das Vault-Passwort ein, das du in Schritt 3b gewaehlt hast
+# → Gibt das Vault-Passwort ein, das du in Schritt 3 gewaehlt hast
 ```
 
 Dauer: ca. 15-25 Minuten. Nix-Installation und Devbox-Downloads sind die Flaschenhaelse.

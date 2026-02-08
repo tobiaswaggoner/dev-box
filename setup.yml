@@ -220,14 +220,14 @@
       block:
         - name: Add Tailscale GPG key
           shell: |
-            curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/{{ ansible_distribution_release }}.noarmor.gpg \
+            curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/{{ ansible_facts['distribution_release'] }}.noarmor.gpg \
               | tee /usr/share/keyrings/tailscale-archive-keyring.gpg > /dev/null
           args:
             creates: /usr/share/keyrings/tailscale-archive-keyring.gpg
 
         - name: Add Tailscale APT repository
           apt_repository:
-            repo: "deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/ubuntu {{ ansible_distribution_release }} main"
+            repo: "deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/ubuntu {{ ansible_facts['distribution_release'] }} main"
             filename: tailscale
             state: present
 
@@ -286,7 +286,7 @@
 
         - name: Add Docker APT repository
           apt_repository:
-            repo: "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable"
+            repo: "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu {{ ansible_facts['distribution_release'] }} stable"
             filename: docker
             state: present
 
@@ -337,6 +337,11 @@
           args:
             creates: /usr/local/bin/devbox
 
+        - name: Fix Devbox permissions
+          file:
+            path: /usr/local/bin/devbox
+            mode: "0755"
+
     # =========================================================================
     # Phase 7: Zellij
     # =========================================================================
@@ -346,7 +351,7 @@
         - name: Get latest Zellij release URL
           shell: |
             curl -s https://api.github.com/repos/zellij-org/zellij/releases/latest \
-              | jq -r '.assets[] | select(.name | contains("x86_64-unknown-linux-musl")) | .browser_download_url'
+              | jq -r '.assets[] | select(.name == "zellij-x86_64-unknown-linux-musl.tar.gz") | .browser_download_url'
           register: zellij_url
           changed_when: false
 
@@ -398,12 +403,20 @@
             state: present
             update_cache: yes
 
+        - name: Install Playwright globally
+          npm:
+            name: playwright
+            global: yes
+            state: present
+
         - name: Install Playwright system dependencies (as root)
-          shell: npx playwright install-deps chromium
+          shell: playwright install-deps chromium
+          register: playwright_deps_result
+          changed_when: "'already installed' not in (playwright_deps_result.stdout | default(''))"
 
         - name: Install Playwright Chromium browser (as dev user)
           become_user: "{{ dev_user }}"
-          shell: npx playwright install chromium
+          shell: playwright install chromium
           args:
             creates: "/home/{{ dev_user }}/.cache/ms-playwright"
           environment:
@@ -594,22 +607,21 @@
     # =========================================================================
     - name: Print connection info
       debug:
-        msg: |
-          ============================================================
-          Dev Environment ist bereit!
-          ============================================================
-
-          Erster Login:   ssh {{ dev_user }}@<SERVER_IP>
-          Danach:         ssh {{ dev_user }}@{{ tailscale_hostname }}
-          Web Terminal:   http://{{ tailscale_hostname }}:{{ ttyd_port }}
-
-          Ersteinrichtung (einmalig auf dem Server):
-            1. gh auth login
-            2. gh ssh-key add ~/.ssh/id_ed25519.pub --title "{{ tailscale_hostname }}"
-            3. claude auth
-            4. warroom
-
-          ============================================================
+        msg:
+          - "============================================================"
+          - "Dev Environment ist bereit!"
+          - "============================================================"
+          - ""
+          - "Erster Login:   ssh {{ dev_user }}@<SERVER_IP>"
+          - "Danach:         ssh {{ dev_user }}@{{ tailscale_hostname }}"
+          - "Web Terminal:   http://{{ tailscale_hostname }}:{{ ttyd_port }}"
+          - ""
+          - "Ersteinrichtung (einmalig auf dem Server):"
+          - "  1. gh auth login"
+          - "  2. gh ssh-key add ~/.ssh/id_ed25519.pub --title \"{{ tailscale_hostname }}\""
+          - "  3. claude auth"
+          - "  4. warroom"
+          - "============================================================"
 
   # =========================================================================
   # Handlers

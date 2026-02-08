@@ -545,6 +545,15 @@ ALLYML
 ${server_ip} ansible_user=root ansible_ssh_private_key_file=~/.ssh/id_ed25519
 INVENTORY
         success "inventory.ini geschrieben (IP: ${server_ip})"
+
+        # SSH Host-Key abholen, damit Ansible sich verbinden kann
+        info "Hole SSH Host-Key vom Server..."
+        if ssh-keyscan -H "${server_ip}" >> "${HOME}/.ssh/known_hosts" 2>/dev/null; then
+            success "SSH Host-Key zu ~/.ssh/known_hosts hinzugefuegt"
+        else
+            warn "SSH Host-Key konnte nicht abgeholt werden (Server evtl. noch nicht erreichbar)"
+            info "Spaeter manuell: ssh-keyscan -H ${server_ip} >> ~/.ssh/known_hosts"
+        fi
     else
         cat > "${INVENTORY_INI}" <<INVENTORY
 [dev_cloud]

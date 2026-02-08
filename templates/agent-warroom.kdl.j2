@@ -16,7 +16,7 @@ layout {
             }
             pane size="30%" {
                 command "bash"
-                args ["-c", "echo '=== Docker Containers ===' && docker ps --format 'table {{ '{{' }}.Names{{ '}}' }}\t{{ '{{' }}.Status{{ '}}' }}\t{{ '{{' }}.Ports{{ '}}' }}' && echo '' && echo '=== Tailscale ===' && tailscale status && echo '' && echo 'Press Enter to refresh...' && read && exec $0"]
+                args ["-c" "echo '=== Docker Containers ===' && docker ps && echo '' && echo '=== Tailscale ===' && tailscale status && echo '' && echo 'Press Enter to refresh...' && read && exec $0"]
             }
         }
     }
