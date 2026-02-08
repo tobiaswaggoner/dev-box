@@ -313,6 +313,17 @@ zellij attach             # Bestehende Session (falls schon laeuft)
 
 ## Projekte hinzufuegen/aendern
 
+Am einfachsten mit dem interaktiven Skript:
+
+```bash
+./projects.sh
+```
+
+Es zeigt die aktuellen Projekte, laesst dich neue hinzufuegen oder bestehende entfernen, und kann die Aenderungen direkt auf den Server anwenden. Die Vault-verschluesselten Secrets in `all.yml` bleiben dabei unberuehrt.
+
+<details>
+<summary>Alternative: Manuell in all.yml bearbeiten</summary>
+
 Neues Projekt in `group_vars/all.yml` unter `projects:` ergaenzen:
 
 ```yaml
@@ -327,6 +338,8 @@ Dann nur die Projekt-Tasks erneut ausfuehren (geht schneller als das volle Playb
 ansible-playbook -i inventory.ini setup.yml --ask-vault-pass --tags projects
 ```
 
+</details>
+
 ---
 
 ## Dateien in diesem Repo
@@ -334,6 +347,7 @@ ansible-playbook -i inventory.ini setup.yml --ask-vault-pass --tags projects
 | Datei | Beschreibung |
 |-------|-------------|
 | `configure.sh` | **Interaktives Setup** — konfiguriert alles Schritt fuer Schritt (empfohlen) |
+| `projects.sh` | **Projektverwaltung** — Projekte hinzufuegen/entfernen ohne Secrets zu beruehren |
 | `setup.yml` | Haupt-Playbook (Tags: system, security, user, tailscale, docker, nix, zellij, tools, ttyd, shell, projects, git) |
 | `inventory.ini` | Server-Inventar (IP anpassen) |
 | `group_vars/all.yml` | **Alle Variablen** — hier konfigurierst du alles (Projekte, User, Versionen, Secrets) |
