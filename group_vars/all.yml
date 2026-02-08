@@ -1,0 +1,78 @@
+---
+# =============================================================================
+# Konfiguration - Agentic Cloud Dev Environment
+# =============================================================================
+# WICHTIG: Passe ALLE mit "TODO" markierten Werte an, bevor du das Playbook ausfuehrst!
+#
+# Sensible Werte (Auth Keys etc.) muessen via Ansible Vault verschluesselt werden:
+#   ansible-vault encrypt_string 'tskey-auth-xxxxx' --name 'tailscale_auth_key'
+# =============================================================================
+
+# --- Server & User ---
+# TODO: Dein gewuenschter Linux-Username auf dem Server
+dev_user: "DEIN_USERNAME"
+install_security_updates: true
+
+# --- SSH ---
+# Pfad zum lokalen Public Key (wird auf dem Server fuer SSH-Login hinterlegt)
+ssh_public_key_path: "~/.ssh/id_ed25519.pub"
+# Ein dedizierter SSH Key fuer GitHub wird auf dem Server generiert (nicht kopiert).
+
+# --- Swap ---
+swap_size: "8G"
+
+# --- Tailscale ---
+# TODO: Via Ansible Vault verschluesseln! (siehe README Schritt 3a)
+# ansible-vault encrypt_string 'tskey-auth-kxxxxxxxxx' --name 'tailscale_auth_key'
+tailscale_auth_key: !vault |
+  $ANSIBLE_VAULT;1.1;AES256
+  PLACEHOLDER_ENCRYPT_YOUR_KEY_HERE
+tailscale_hostname: "dev-cloud"
+
+# --- Node.js ---
+# Globale Node-Version fuer Claude Code (LTS Major)
+node_lts_version: 24
+
+# --- Git ---
+# TODO: Dein Name und E-Mail fuer Git Commits
+git_user_name: ""
+git_user_email: ""
+
+# --- ttyd (Web Terminal) ---
+ttyd_port: 7681
+ttyd_user: "dev"
+# TODO: Via Ansible Vault verschluesseln! (siehe README Schritt 3a)
+ttyd_password: !vault |
+  $ANSIBLE_VAULT;1.1;AES256
+  PLACEHOLDER_ENCRYPT_YOUR_PASSWORD_HERE
+
+# =============================================================================
+# Projekte
+# =============================================================================
+# Definiere deine Projekte und deren Stack-Typ.
+# Der Stack bestimmt welches devbox-Template verwendet wird.
+# Verfuegbare Stacks:
+#   standard  — Node.js + bun + Python + uv
+#   dotnet    — standard + .NET SDK
+#
+# TODO: Ersetze die Beispiel-Projekte mit deinen eigenen!
+projects:
+  - name: my-webapp
+    stack: standard
+    description: "Beispiel: Web-Applikation mit Node.js"
+
+  - name: my-api
+    stack: dotnet
+    description: "Beispiel: .NET API Backend"
+
+# =============================================================================
+# Stack-spezifische Versionen
+# =============================================================================
+# Diese werden in den devbox-Templates verwendet.
+# Devbox nutzt Nix-Pakete, Versionen im Format: package@version
+
+devbox_versions:
+  node: "24"            # Node.js LTS (aktiv seit Okt 2025)
+  python: "3.13"        # Python (supported bis Okt 2029)
+  dotnet_major: "10"    # .NET Major (fuer Paketnamen: dotnet-sdk_10)
+  dotnet: "10.0.102"    # .NET SDK Pinned Version

@@ -1,0 +1,78 @@
+# =============================================================================
+# .zshrc - Agentic Cloud Dev Environment
+# =============================================================================
+
+# --- Oh My Zsh ---
+export ZSH="$HOME/.oh-my-zsh"
+ZSH_THEME="robbyrussell"
+
+# Plugins
+plugins=(
+  git
+  docker
+  docker-compose
+  direnv
+  zsh-autosuggestions
+  zsh-syntax-highlighting
+  dotnet
+  npm
+  python
+)
+
+source $ZSH/oh-my-zsh.sh
+
+# --- Nix ---
+if [ -e '/nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh' ]; then
+  . '/nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh'
+fi
+
+# --- direnv ---
+# Automatische Aktivierung der Devbox-Umgebung beim cd in Projektverzeichnisse
+eval "$(direnv hook zsh)"
+
+# Direnv Logging reduzieren (optional, weniger Noise im Terminal)
+export DIRENV_LOG_FORMAT=""
+
+# --- Devbox ---
+# Global Devbox Shell Completion
+if command -v devbox &> /dev/null; then
+  eval "$(devbox completion zsh)"
+fi
+
+# --- Path ---
+export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"
+
+# --- Aliases ---
+alias ll="ls -alh"
+alias dc="docker compose"
+alias dps="docker compose ps"
+alias dlogs="docker compose logs -f"
+
+# Projekt-Shortcuts
+alias warroom="zellij --layout agent-warroom"
+alias projects="cd ~/projects"
+
+# Claude Code Shortcuts
+alias cc="claude"
+alias ccc="claude chat"
+
+# Devbox Shortcuts
+alias dbi="devbox install"
+alias dbs="devbox shell"
+alias dbr="devbox run"
+
+# --- Editor ---
+export EDITOR="nano"
+export VISUAL="nano"
+
+# --- Anthropic API Key ---
+# Wird für Claude Code benötigt. Setze ihn hier oder via `claude auth`.
+# export ANTHROPIC_API_KEY="sk-ant-..."
+
+# --- MOTD ---
+if [ -z "$ZELLIJ" ]; then
+  echo ""
+  echo "🚀 Agentic Cloud Dev Environment"
+  echo "   Starte mit: warroom"
+  echo ""
+fi

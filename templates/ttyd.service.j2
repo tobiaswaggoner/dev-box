@@ -1,0 +1,24 @@
+[Unit]
+Description=ttyd - Web Terminal
+After=network.target tailscaled.service
+Wants=tailscaled.service
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/ttyd.env
+# Nur auf Tailscale-Interface lauschen (nicht öffentlich erreichbar)
+ExecStartPre=/bin/bash -c 'until tailscale status --json 2>/dev/null | jq -r ".TailscaleIPs[0]" | grep -q "[0-9]"; do sleep 2; done'
+ExecStart=/bin/bash -c 'TSIP=$(tailscale status --json | jq -r ".TailscaleIPs[0]"); /usr/bin/ttyd \
+  --port {{ ttyd_port }} \
+  --interface $TSIP \
+  --credential $TTYD_CREDENTIAL \
+  --writable \
+  /usr/bin/zsh -l'
+Restart=always
+RestartSec=5
+User={{ dev_user }}
+Group={{ dev_user }}
+WorkingDirectory=/home/{{ dev_user }}
+
+[Install]
+WantedBy=multi-user.target

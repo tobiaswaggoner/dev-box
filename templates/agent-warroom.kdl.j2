@@ -1,0 +1,36 @@
+// =============================================================================
+// Agent Warroom - Zellij Layout
+// =============================================================================
+// Generiert aus Ansible. Jeder Projekt-Tab startet im Projektverzeichnis
+// mit aktiver Devbox-Umgebung (via direnv).
+//
+// Starten: zellij --layout agent-warroom
+// =============================================================================
+
+layout {
+    // --- Status Tab: Systemübersicht ---
+    tab name="🖥 status" {
+        pane split_direction="horizontal" {
+            pane size="70%" {
+                command "btop"
+            }
+            pane size="30%" {
+                command "bash"
+                args ["-c", "echo '=== Docker Containers ===' && docker ps --format 'table {{ '{{' }}.Names{{ '}}' }}\t{{ '{{' }}.Status{{ '}}' }}\t{{ '{{' }}.Ports{{ '}}' }}' && echo '' && echo '=== Tailscale ===' && tailscale status && echo '' && echo 'Press Enter to refresh...' && read && exec $0"]
+            }
+        }
+    }
+
+{% for project in projects %}
+    // --- {{ project.description | default(project.name) }} ---
+    tab name="{{ project.name }}" cwd="/home/{{ dev_user }}/projects/{{ project.name }}" {
+        pane split_direction="horizontal" {
+            // Hauptbereich: Hier läuft Claude Code
+            pane size="80%" name="claude"
+            // Nebenpanel: Logs, Tests, etc.
+            pane size="20%" name="aux"
+        }
+    }
+
+{% endfor %}
+}

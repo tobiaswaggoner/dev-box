@@ -1,0 +1,626 @@
+---
+# =============================================================================
+# Agentic Cloud Dev Environment - Setup Playbook
+# =============================================================================
+# Setzt eine vollstaendige Entwicklungsumgebung auf einem Hetzner Cloud Server auf.
+# Optimiert fuer 6-7 parallele Claude Code Instanzen mit projektspezifischen
+# Toolchains via Devbox + direnv.
+#
+# Verwendung:
+#   ansible-playbook -i inventory.ini setup.yml --ask-vault-pass
+#
+# Nur bestimmte Phasen ausfuehren:
+#   ansible-playbook -i inventory.ini setup.yml --ask-vault-pass --tags projects
+#
+# Verfuegbare Tags:
+#   system, security, user, tailscale, docker, nix, zellij, tools, ttyd, shell, projects, git
+#
+# Voraussetzungen:
+#   - Hetzner Cloud Server (Ubuntu 24.04, empfohlen CCX33+)
+#   - Ansible >= 2.15 lokal installiert
+#   - community.crypto Collection: ansible-galaxy collection install community.crypto
+#   - SSH-Key auf dem Server hinterlegt
+# =============================================================================
+
+- name: Setup Agentic Cloud Dev Environment
+  hosts: dev_cloud
+  become: yes
+  vars_files:
+    - group_vars/all.yml
+
+  tasks:
+
+    # =========================================================================
+    # Phase 1: System-Grundlagen
+    # =========================================================================
+    - name: "System: Base setup"
+      tags: [system]
+      block:
+        - name: Update apt cache
+          apt:
+            update_cache: yes
+            cache_valid_time: 3600
+
+        - name: Install security updates only
+          apt:
+            upgrade: safe
+          when: install_security_updates | default(true)
+
+        - name: Create swapfile
+          command: fallocate -l {{ swap_size }} /swapfile
+          args:
+            creates: /swapfile
+
+        - name: Set swapfile permissions
+          file:
+            path: /swapfile
+            mode: "0600"
+
+        - name: Format swapfile
+          command: mkswap /swapfile
+          register: mkswap_result
+          changed_when: mkswap_result.rc == 0
+          failed_when: false
+
+        - name: Enable swapfile
+          command: swapon /swapfile
+          register: swapon_result
+          changed_when: swapon_result.rc == 0
+          failed_when: false
+
+        - name: Add swapfile to fstab
+          lineinfile:
+            path: /etc/fstab
+            line: "/swapfile none swap sw 0 0"
+            state: present
+
+        - name: Install base packages
+          apt:
+            pkg:
+              - curl
+              - wget
+              - git
+              - build-essential
+              - unzip
+              - jq
+              - htop
+              - btop
+              - tree
+              - tmux  # Fallback falls Zellij Probleme macht
+              - zsh
+              - direnv
+              - ufw
+              - fail2ban
+              - ca-certificates
+              - gnupg
+              - lsb-release
+              - apt-transport-https
+              - ripgrep           # Claude Code braucht rg
+              - fd-find           # Claude Code braucht fd
+            state: present
+
+    # =========================================================================
+    # Phase 2: Security Hardening
+    # =========================================================================
+    - name: "Security: Firewall and SSH hardening"
+      tags: [security]
+      block:
+        - name: Configure UFW - deny all incoming by default
+          ufw:
+            direction: incoming
+            policy: deny
+
+        - name: Configure UFW - allow all outgoing
+          ufw:
+            direction: outgoing
+            policy: allow
+
+        - name: UFW - allow SSH
+          ufw:
+            rule: allow
+            port: "22"
+            proto: tcp
+
+        - name: UFW - allow Tailscale UDP
+          ufw:
+            rule: allow
+            port: "41641"
+            proto: udp
+
+        - name: UFW - allow traffic from Tailscale interface
+          ufw:
+            rule: allow
+            interface: tailscale0
+            direction: in
+
+        - name: Enable UFW
+          ufw:
+            state: enabled
+
+        - name: Harden SSH - disable password auth
+          lineinfile:
+            path: /etc/ssh/sshd_config
+            regexp: "^#?PasswordAuthentication"
+            line: "PasswordAuthentication no"
+          notify: restart sshd
+
+        - name: Harden SSH - disable root login (after user setup)
+          lineinfile:
+            path: /etc/ssh/sshd_config
+            regexp: "^#?PermitRootLogin"
+            line: "PermitRootLogin prohibit-password"
+          notify: restart sshd
+
+    # =========================================================================
+    # Phase 3: User Setup
+    # =========================================================================
+    - name: "User: Create dev user and SSH keys"
+      tags: [user]
+      block:
+        - name: Create dev user
+          user:
+            name: "{{ dev_user }}"
+            shell: /usr/bin/zsh
+            groups: sudo
+            append: yes
+            create_home: yes
+
+        - name: Set up SSH authorized keys for dev user
+          authorized_key:
+            user: "{{ dev_user }}"
+            key: "{{ lookup('file', ssh_public_key_path) }}"
+          when: ssh_public_key_path is defined
+
+        - name: Allow dev user passwordless sudo
+          lineinfile:
+            path: "/etc/sudoers.d/{{ dev_user }}"
+            line: "{{ dev_user }} ALL=(ALL) NOPASSWD:ALL"
+            create: yes
+            mode: "0440"
+            validate: "visudo -cf %s"
+
+        - name: Ensure .ssh directory exists for dev user
+          file:
+            path: "/home/{{ dev_user }}/.ssh"
+            state: directory
+            owner: "{{ dev_user }}"
+            group: "{{ dev_user }}"
+            mode: "0700"
+
+        - name: Generate dedicated SSH key for this server
+          become_user: "{{ dev_user }}"
+          community.crypto.openssh_keypair:
+            path: "/home/{{ dev_user }}/.ssh/id_ed25519"
+            type: ed25519
+            comment: "{{ dev_user }}@{{ tailscale_hostname }}"
+          register: server_ssh_key
+
+        - name: Show public key for GitHub registration
+          debug:
+            msg: |
+              ======================================================
+              SSH Public Key (fuer GitHub registrieren):
+              {{ server_ssh_key.public_key }}
+              ======================================================
+          when: server_ssh_key.changed
+
+        - name: Add GitHub to known_hosts
+          become_user: "{{ dev_user }}"
+          known_hosts:
+            name: github.com
+            key: "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
+            path: "/home/{{ dev_user }}/.ssh/known_hosts"
+            state: present
+
+    # =========================================================================
+    # Phase 4: Tailscale (via APT Repository)
+    # =========================================================================
+    - name: "Tailscale: Install and connect"
+      tags: [tailscale]
+      block:
+        - name: Add Tailscale GPG key
+          shell: |
+            curl -fsSL https://pkgs.tailscale.com/stable/ubuntu/{{ ansible_distribution_release }}.noarmor.gpg \
+              | tee /usr/share/keyrings/tailscale-archive-keyring.gpg > /dev/null
+          args:
+            creates: /usr/share/keyrings/tailscale-archive-keyring.gpg
+
+        - name: Add Tailscale APT repository
+          apt_repository:
+            repo: "deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/ubuntu {{ ansible_distribution_release }} main"
+            filename: tailscale
+            state: present
+
+        - name: Install Tailscale
+          apt:
+            name: tailscale
+            state: present
+            update_cache: yes
+
+        - name: Check if Tailscale is already connected
+          command: tailscale status --json
+          register: ts_status
+          changed_when: false
+          failed_when: false
+
+        - name: Write Tailscale auth key to temp file
+          copy:
+            content: "{{ tailscale_auth_key }}"
+            dest: /tmp/.ts-authkey
+            mode: "0600"
+          when: >
+            ts_status.rc != 0 or
+            (ts_status.stdout | from_json).BackendState != "Running"
+          no_log: true
+
+        - name: Bring Tailscale up with fixed hostname
+          command: >
+            tailscale up
+            --auth-key=file:/tmp/.ts-authkey
+            --hostname={{ tailscale_hostname }}
+            --ssh
+            --accept-dns
+          when: >
+            ts_status.rc != 0 or
+            (ts_status.stdout | from_json).BackendState != "Running"
+
+        - name: Remove Tailscale auth key temp file
+          file:
+            path: /tmp/.ts-authkey
+            state: absent
+
+    # =========================================================================
+    # Phase 5: Docker
+    # =========================================================================
+    - name: "Docker: Install and configure"
+      tags: [docker]
+      block:
+        - name: Add Docker GPG key
+          shell: |
+            install -m 0755 -d /etc/apt/keyrings
+            curl -fsSL https://download.docker.com/linux/ubuntu/gpg \
+              -o /etc/apt/keyrings/docker.asc
+            chmod a+r /etc/apt/keyrings/docker.asc
+          args:
+            creates: /etc/apt/keyrings/docker.asc
+
+        - name: Add Docker APT repository
+          apt_repository:
+            repo: "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable"
+            filename: docker
+            state: present
+
+        - name: Install Docker
+          apt:
+            pkg:
+              - docker-ce
+              - docker-ce-cli
+              - containerd.io
+              - docker-compose-plugin
+            state: present
+            update_cache: yes
+
+        - name: Add dev user to docker group
+          user:
+            name: "{{ dev_user }}"
+            groups: docker
+            append: yes
+
+        - name: Ensure Docker is running
+          systemd:
+            name: docker
+            state: started
+            enabled: yes
+
+    # =========================================================================
+    # Phase 6: Nix & Devbox
+    # =========================================================================
+    - name: "Nix: Install Nix and Devbox"
+      tags: [nix]
+      block:
+        - name: Install Nix (multi-user, deterministic)
+          shell: |
+            curl -L https://nixos.org/nix/install | sh -s -- --daemon --yes
+          args:
+            creates: /nix/store
+          environment:
+            NIX_INSTALLER_NO_MODIFY_PROFILE: "1"
+
+        - name: Ensure nix-daemon is running
+          systemd:
+            name: nix-daemon
+            state: started
+            enabled: yes
+
+        - name: Install Devbox
+          shell: curl -fsSL https://get.jetify.com/devbox | bash -s -- -f
+          args:
+            creates: /usr/local/bin/devbox
+
+    # =========================================================================
+    # Phase 7: Zellij
+    # =========================================================================
+    - name: "Zellij: Install terminal multiplexer"
+      tags: [zellij]
+      block:
+        - name: Get latest Zellij release URL
+          shell: |
+            curl -s https://api.github.com/repos/zellij-org/zellij/releases/latest \
+              | jq -r '.assets[] | select(.name | contains("x86_64-unknown-linux-musl")) | .browser_download_url'
+          register: zellij_url
+          changed_when: false
+
+        - name: Download and install Zellij
+          shell: |
+            curl -L "{{ zellij_url.stdout }}" -o /tmp/zellij.tar.gz
+            tar xzf /tmp/zellij.tar.gz -C /usr/local/bin/
+            chmod +x /usr/local/bin/zellij
+            rm /tmp/zellij.tar.gz
+          args:
+            creates: /usr/local/bin/zellij
+
+    # =========================================================================
+    # Phase 8: Dev Tools (Node.js, Claude Code, GitHub CLI, Playwright)
+    # =========================================================================
+    - name: "Tools: Install Node.js, Claude Code, gh, Playwright"
+      tags: [tools]
+      block:
+        - name: Install Node.js LTS via NodeSource
+          shell: |
+            curl -fsSL https://deb.nodesource.com/setup_{{ node_lts_version }}.x | bash -
+            apt-get install -y nodejs
+          args:
+            creates: /usr/bin/node
+
+        - name: Install Claude Code globally
+          npm:
+            name: "@anthropic-ai/claude-code"
+            global: yes
+            state: present
+
+        - name: Add GitHub CLI GPG key
+          shell: |
+            curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+              | tee /usr/share/keyrings/githubcli-archive-keyring.gpg > /dev/null
+            chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg
+          args:
+            creates: /usr/share/keyrings/githubcli-archive-keyring.gpg
+
+        - name: Add GitHub CLI APT repository
+          apt_repository:
+            repo: "deb [arch=amd64 signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main"
+            filename: github-cli
+            state: present
+
+        - name: Install GitHub CLI
+          apt:
+            name: gh
+            state: present
+            update_cache: yes
+
+        - name: Install Playwright system dependencies (as root)
+          shell: npx playwright install-deps chromium
+
+        - name: Install Playwright Chromium browser (as dev user)
+          become_user: "{{ dev_user }}"
+          shell: npx playwright install chromium
+          args:
+            creates: "/home/{{ dev_user }}/.cache/ms-playwright"
+          environment:
+            HOME: "/home/{{ dev_user }}"
+
+    # =========================================================================
+    # Phase 9: ttyd (Web Terminal, gesichert)
+    # =========================================================================
+    - name: "ttyd: Install web terminal"
+      tags: [ttyd]
+      block:
+        - name: Install ttyd
+          apt:
+            name: ttyd
+            state: present
+
+        - name: Deploy ttyd environment file
+          copy:
+            content: "TTYD_CREDENTIAL={{ ttyd_user }}:{{ ttyd_password }}"
+            dest: /etc/ttyd.env
+            owner: root
+            group: root
+            mode: "0600"
+          no_log: true
+          notify: restart ttyd
+
+        - name: Deploy ttyd systemd service
+          template:
+            src: templates/ttyd.service.j2
+            dest: /etc/systemd/system/ttyd.service
+            mode: "0644"
+          notify: restart ttyd
+
+        - name: Enable and start ttyd
+          systemd:
+            name: ttyd
+            state: started
+            enabled: yes
+            daemon_reload: yes
+
+    # =========================================================================
+    # Phase 10: Oh My Zsh & Shell-Konfiguration
+    # =========================================================================
+    - name: "Shell: Oh My Zsh and zsh config"
+      tags: [shell]
+      block:
+        - name: Install Oh My Zsh
+          become_user: "{{ dev_user }}"
+          shell: |
+            sh -c "$(curl -fsSL https://raw.githubusercontent.com/ohmyzsh/ohmyzsh/master/tools/install.sh)" "" --unattended
+          args:
+            creates: "/home/{{ dev_user }}/.oh-my-zsh"
+
+        - name: Install zsh-autosuggestions plugin
+          become_user: "{{ dev_user }}"
+          git:
+            repo: https://github.com/zsh-users/zsh-autosuggestions
+            dest: "/home/{{ dev_user }}/.oh-my-zsh/custom/plugins/zsh-autosuggestions"
+            depth: 1
+
+        - name: Install zsh-syntax-highlighting plugin
+          become_user: "{{ dev_user }}"
+          git:
+            repo: https://github.com/zsh-users/zsh-syntax-highlighting
+            dest: "/home/{{ dev_user }}/.oh-my-zsh/custom/plugins/zsh-syntax-highlighting"
+            depth: 1
+
+        - name: Deploy .zshrc
+          template:
+            src: templates/zshrc.j2
+            dest: "/home/{{ dev_user }}/.zshrc"
+            owner: "{{ dev_user }}"
+            group: "{{ dev_user }}"
+            mode: "0644"
+
+    # =========================================================================
+    # Phase 11: Projektstruktur & Devbox-Templates
+    # =========================================================================
+    - name: "Projects: Create directories, devbox templates, install packages"
+      tags: [projects]
+      block:
+        - name: Create projects directory
+          file:
+            path: "/home/{{ dev_user }}/projects"
+            state: directory
+            owner: "{{ dev_user }}"
+            group: "{{ dev_user }}"
+
+        - name: Create project directories
+          file:
+            path: "/home/{{ dev_user }}/projects/{{ item.name }}"
+            state: directory
+            owner: "{{ dev_user }}"
+            group: "{{ dev_user }}"
+          loop: "{{ projects }}"
+
+        - name: Deploy devbox.json for each project
+          template:
+            src: "templates/devbox-{{ item.stack }}.json.j2"
+            dest: "/home/{{ dev_user }}/projects/{{ item.name }}/devbox.json"
+            owner: "{{ dev_user }}"
+            group: "{{ dev_user }}"
+            force: no  # Nicht ueberschreiben wenn schon vorhanden (z.B. aus Git)
+          loop: "{{ projects }}"
+
+        - name: Deploy .envrc for each project (direnv integration)
+          copy:
+            content: |
+              # Auto-activate Devbox environment when entering this directory
+              eval "$(devbox generate direnv --print-envrc)"
+            dest: "/home/{{ dev_user }}/projects/{{ item.name }}/.envrc"
+            owner: "{{ dev_user }}"
+            group: "{{ dev_user }}"
+            force: no
+          loop: "{{ projects }}"
+
+        - name: Allow direnv for each project
+          become_user: "{{ dev_user }}"
+          shell: "direnv allow /home/{{ dev_user }}/projects/{{ item.name }}"
+          loop: "{{ projects }}"
+          changed_when: false
+
+        - name: Pre-install Devbox packages for each project
+          become_user: "{{ dev_user }}"
+          shell: |
+            . '/nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh'
+            devbox install
+          args:
+            chdir: "/home/{{ dev_user }}/projects/{{ item.name }}"
+          loop: "{{ projects }}"
+          environment:
+            HOME: "/home/{{ dev_user }}"
+          register: devbox_result
+          changed_when: "'already installed' not in (devbox_result.stdout | default(''))"
+
+    # =========================================================================
+    # Phase 12: Zellij Layout (auch unter projects-Tag, da Layout von Projektliste abhaengt)
+    # =========================================================================
+    - name: "Zellij Layout: Deploy warroom layout"
+      tags: [projects, zellij]
+      block:
+        - name: Create Zellij config directory
+          file:
+            path: "/home/{{ dev_user }}/.config/zellij/layouts"
+            state: directory
+            owner: "{{ dev_user }}"
+            group: "{{ dev_user }}"
+            recurse: yes
+
+        - name: Deploy Zellij warroom layout
+          template:
+            src: templates/agent-warroom.kdl.j2
+            dest: "/home/{{ dev_user }}/.config/zellij/layouts/agent-warroom.kdl"
+            owner: "{{ dev_user }}"
+            group: "{{ dev_user }}"
+
+    # =========================================================================
+    # Phase 13: Git-Konfiguration
+    # =========================================================================
+    - name: "Git: Configure user settings"
+      tags: [git]
+      block:
+        - name: Configure git user name
+          become_user: "{{ dev_user }}"
+          git_config:
+            name: user.name
+            value: "{{ git_user_name }}"
+            scope: global
+          when: git_user_name is defined
+
+        - name: Configure git user email
+          become_user: "{{ dev_user }}"
+          git_config:
+            name: user.email
+            value: "{{ git_user_email }}"
+            scope: global
+          when: git_user_email is defined and git_user_email | length > 0
+
+        - name: Configure git default branch
+          become_user: "{{ dev_user }}"
+          git_config:
+            name: init.defaultBranch
+            value: main
+            scope: global
+
+    # =========================================================================
+    # Abschluss
+    # =========================================================================
+    - name: Print connection info
+      debug:
+        msg: |
+          ============================================================
+          Dev Environment ist bereit!
+          ============================================================
+
+          Erster Login:   ssh {{ dev_user }}@<SERVER_IP>
+          Danach:         ssh {{ dev_user }}@{{ tailscale_hostname }}
+          Web Terminal:   http://{{ tailscale_hostname }}:{{ ttyd_port }}
+
+          Ersteinrichtung (einmalig auf dem Server):
+            1. gh auth login
+            2. gh ssh-key add ~/.ssh/id_ed25519.pub --title "{{ tailscale_hostname }}"
+            3. claude auth
+            4. warroom
+
+          ============================================================
+
+  # =========================================================================
+  # Handlers
+  # =========================================================================
+  handlers:
+    - name: restart sshd
+      systemd:
+        name: sshd
+        state: restarted
+
+    - name: restart ttyd
+      systemd:
+        name: ttyd
+        state: restarted

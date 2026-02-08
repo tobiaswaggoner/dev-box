@@ -1,0 +1,18 @@
+{
+  "$schema": "https://raw.githubusercontent.com/jetify-com/devbox/0.16.0/.schema/devbox.schema.json",
+  "packages": [
+    "nodejs@{{ devbox_versions.node }}",
+    "bun@latest",
+    "python@{{ devbox_versions.python }}",
+    "uv@latest",
+    "dotnet-sdk_{{ devbox_versions.dotnet_major }}@{{ devbox_versions.dotnet }}"
+  ],
+  "env": {
+    "PROJECT_DIR": "$PWD",
+    "DOTNET_CLI_TELEMETRY_OPTOUT": "1"
+  },
+  "shell": {
+    "init_hook": [],
+    "scripts": {}
+  }
+}

@@ -1,0 +1,23 @@
+# Ansible
+*.retry
+.vault_pass
+vault_pass.txt
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editor
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+
+# Backups
+*.bak
