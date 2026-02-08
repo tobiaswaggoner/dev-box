@@ -8,16 +8,24 @@
 // =============================================================================
 
 layout {
+    // Statusbar mit Tab-Leiste oben und Shortcut-Hilfe unten
+    default_tab_template {
+        pane size=1 borderless=true {
+            plugin location="tab-bar"
+        }
+        children
+        pane size=2 borderless=true {
+            plugin location="status-bar"
+        }
+    }
+
     // --- Status Tab: Systemübersicht ---
     tab name="🖥 status" {
         pane split_direction="horizontal" {
             pane size="70%" {
                 command "btop"
             }
-            pane size="30%" {
-                command "bash"
-                args ["-c" "echo '=== Docker Containers ===' && docker ps && echo '' && echo '=== Tailscale ===' && tailscale status && echo '' && echo 'Press Enter to refresh...' && read && exec $0"]
-            }
+            pane size="30%" name="status"
         }
     }
 
