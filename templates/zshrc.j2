@@ -2,6 +2,13 @@
 # .zshrc - Agentic Cloud Dev Environment
 # =============================================================================
 
+# --- XDG Runtime Dir ---
+# Tailscale SSH und ttyd erstellen keine volle PAM-Session,
+# darum fehlt XDG_RUNTIME_DIR. Zellij braucht es fuer Socket-Pfade.
+if [ -z "$XDG_RUNTIME_DIR" ]; then
+  export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+fi
+
 # --- Oh My Zsh ---
 export ZSH="$HOME/.oh-my-zsh"
 ZSH_THEME="robbyrussell"
